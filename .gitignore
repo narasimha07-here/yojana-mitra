@@ -2,6 +2,7 @@
 .env.admin-*
 /.local/
 /data/
+.vscode/
 .venv/
 .research/
 .pytest_cache/
