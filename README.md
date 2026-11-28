@@ -2,7 +2,7 @@
 
 Yojana Mitra helps people find Indian government welfare schemes, understand published benefits and eligibility conditions, check required documents, and reach official application pages. It includes a browser catalogue and a multilingual voice assistant. The government department administering each scheme makes the final eligibility decision.
 
-The seed in this checkout contains **5,202 records**. There are **745 Central schemes** and **4,457 State or Union Territory schemes**. **5,174 records** have a documents list and **5** have reviewed yes/no eligibility questions in the seed. Other entries can show the published criteria for callers to check.
+The seed in this checkout contains **5,202 records**. There are **745 Central schemes** and **4,457 State or Union Territory schemes**. **5,174 records** have a documents list.Other entries can show the published criteria for callers to check.
 
 ## Contents
 
