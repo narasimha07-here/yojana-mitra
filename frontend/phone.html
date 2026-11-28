@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#0b0908">
+  <title>Yojana Mitra</title>
+  <link rel="stylesheet" href="/static/phone.css?v=11">
+  <script type="importmap">{"imports":{"three":"/static/vendor/three.module.min.js"}}</script>
+  <script type="module" src="/static/call.js?v=35"></script>
+</head>
+<body>
+  <main class="call" data-voice-configured="{{ voice_configured }}">
+    <header class="bar">
+      <a class="wordmark" href="/">Yojana Mitra</a>
+      <nav aria-label="Main navigation"><a href="/schemes#schemes">Explore schemes</a><a href="/schemes#updates">Source updates</a></nav>
+    </header>
+    <button class="phone" id="phone" type="button" aria-label="Voice call. Turn the dial or lift the handset to call." aria-describedby="instructions">
+      <span class="model" aria-hidden="true"></span>
+      <span class="fallback" aria-hidden="true">☎</span>
+    </button>
+    <section class="caption">
+      <p class="words" id="call-words" aria-live="polite"></p>
+      <details class="official-detail" id="official-detail" hidden>
+        <summary id="official-detail-heading"></summary>
+        <p id="official-detail-text" lang="en"></p>
+      </details>
+      <a class="official" id="official" href="#" target="_blank" rel="noopener noreferrer" hidden></a>
+      <p class="status" id="call-status" role="status"><span aria-hidden="true"></span> {{ voice_status }}</p>
+      <p class="intro" id="instructions">
+        <span class="dial-instructions">Pull any number round to the stop and let go, or lift the handset.</span>
+        <a class="browse-alternative" href="/schemes">Browse government schemes</a>
+      </p>
+      <button class="end" id="end" type="button" hidden>End call</button>
+    </section>
+    <footer class="foot">Scheme information comes from official sources. The government department makes the final decision.</footer>
+  </main>
+</body>
+</html>

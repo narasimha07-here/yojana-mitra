@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Yojana Mitra source review</title>
+<link rel="stylesheet" href="/static/styles.css">
+<script src="/static/review.js?v=3" defer></script>
+<main class="page-width">
+  <h1>Source review</h1>
+  <section id="sign-in" aria-labelledby="sign-in-title">
+    <h2 id="sign-in-title">Admin sign in</h2>
+    <form id="login-form" method="post">
+      <label for="username">Username</label>
+      <input id="username" name="username" autocomplete="username" maxlength="40" required>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" maxlength="200" required>
+      <button class="button" type="submit" disabled>Sign in</button>
+      <p id="login-status" role="status"></p>
+    </form>
+  </section>
+  <div id="dashboard" hidden>
+  <button class="button secondary" id="sign-out" type="button">Sign out</button>
+  <section aria-labelledby="imports-title">
+    <h2 id="imports-title">Imported schemes</h2>
+    <p id="imports-count" role="status">Loading pending imports…</p>
+    <details id="imports-preview" hidden><summary>View schemes and official sources</summary><ul id="imports-list"></ul></details>
+    <button class="button secondary" id="stage-imports" type="button">Load latest review file</button>
+    <button class="button" id="publish-imports" type="button" disabled>Verify and publish all</button>
+  </section>
+  <button class="button" id="check">Check official sources</button>
+  <p id="status" role="status"></p>
+  <section><h2>Latest source checks</h2><ul id="sources"></ul></section>
+  <section><h2>Pending changes</h2><div id="changes"></div></section>
+  <section><h2>Review history</h2><ul id="history"></ul></section>
+  </div>
+</main>
+</html>

@@ -1,0 +1,12 @@
+services:
+  app:
+    build: .
+    command: ["python", "-m", "backend.serve_compose"]
+    ports:
+      - "8001:8001"
+    environment:
+      DATABASE_URL: ""
+      MURF_API_KEY: ""
+      GEMINI_FALLBACK: "0"
+      MONITOR_SOURCES: "0"
+      CALL_DEBUG_LOG: "0"

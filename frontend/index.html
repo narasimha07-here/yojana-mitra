@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f4eb">
+  <title>Yojana Mitra | Find government schemes</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="site-header page-width">
+    <a class="brand" href="/" aria-label="Yojana Mitra home">
+      <span class="brand-mark" aria-hidden="true">✳</span>
+      <span>Yojana Mitra</span>
+    </a>
+    <nav aria-label="Main navigation">
+      <a href="#schemes">Explore schemes</a>
+      <a href="#updates">Source updates</a>
+      <a href="#voice" class="nav-action">Voice search <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
+
+  <main id="main" class="page-width">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <h1 id="hero-title">Find support for <em>your family.</em></h1>
+        <p>Explore government welfare schemes, check eligibility, and find out where to apply.</p>
+        <a class="button hero-action" href="#schemes">Explore schemes <span aria-hidden="true">↓</span></a>
+      </div>
+    </section>
+
+    <div class="tools">
+      <section class="search-panel" id="schemes" aria-labelledby="search-title">
+        <h2 id="search-title">Explore schemes</h2>
+        <form id="search">
+          <label for="query">Scheme name or keyword</label>
+          <div class="search-row">
+            <input id="query" name="q" type="search" maxlength="120" placeholder="e.g. LPG, insurance, housing">
+            <button class="button" type="submit">Search</button>
+          </div>
+          <label for="scope">Show schemes from</label>
+          <select id="scope" name="scope">
+            <option value="all">All governments</option>
+            <option value="central">Central government</option>
+            <option value="telangana">Telangana government</option>
+          </select>
+        </form>
+        <p class="status" id="search-status" role="status"></p>
+        <div id="scheme-list"></div>
+      </section>
+
+      <aside class="voice-panel" id="voice" aria-labelledby="voice-title">
+        <div class="voice-mark" aria-hidden="true">〰</div>
+        <h2 id="voice-title">Use your voice</h2>
+        <p>Record a short query and review the transcript before searching.</p>
+        <label for="language">Speech language</label>
+        <select id="language" disabled><option>Loading languages…</option></select>
+        <button id="record" class="button" type="button" disabled>Record query</button>
+        <p class="status" id="voice-status" role="status"></p>
+        <details id="playback-settings">
+          <summary>Assessment playback</summary>
+          <label for="voice-choice">English voice</label>
+          <select id="voice-choice" disabled><option>Loading voices…</option></select>
+          <button id="read" class="button secondary" type="button" disabled>Read assessment</button>
+          <audio id="player" controls hidden></audio>
+        </details>
+      </aside>
+    </div>
+    <section class="updates-panel" id="updates" aria-labelledby="updates-title">
+      <h2 id="updates-title">Source updates</h2>
+      <p class="status" id="updates-status" role="status"></p>
+      <ul id="updates-list"></ul>
+    </section>
+  </main>
+
+  <footer class="page-width">
+    <p>Scheme information comes from official sources. The government department makes the final decision.</p>
+  </footer>
+</body>
+</html>
