@@ -158,6 +158,7 @@ PRIVACY = {
 
 MAX_SEARCHES = 3
 MAX_OPTIONS = 6
+MAX_SPOKEN_OPTIONS = 3
 # With this many schemes or fewer the whole catalogue goes into the prompt, which saves a search round trip.
 FULL_CATALOGUE_LIMIT = 40
 MAX_REPLY_CHARS = 850
@@ -206,6 +207,19 @@ def short_answer(text: str) -> Literal["yes", "no", "unknown"] | None:
     }:
         return "unknown"
     return None
+
+
+def menu_number(text: str) -> int | None:
+    phrase = normalise_digits(text).casefold().strip(" .?!,।…。！？")
+    reference = re.search(r"\b(?:option|number) ([a-z]+|[0-9]{1,2})(?:[, ]+please)?$", phrase)
+    if reference and not re.search(r"\b(?:no|not|avoid|except|other than|don['’]t)\b", phrase[:reference.start()]):
+        phrase = reference[1]
+    if re.fullmatch(r"[0-9]{1,2}", phrase):
+        return int(phrase)
+    return {
+        "one": 1, "first": 1, "two": 2, "second": 2, "three": 3, "third": 3,
+        "four": 4, "fourth": 4, "five": 5, "fifth": 5, "six": 6, "sixth": 6,
+    }.get(phrase)
 
 
 def answers_yes_no(question: str) -> bool:
@@ -859,14 +873,19 @@ FIELD_HEADINGS = {
 
 def published_detail(scheme: dict, field: str) -> dict | None:
     value = scheme.get(field)
+    heading = FIELD_HEADINGS[field]
     if field == "documents":
         value = "\n".join(f"• {item}" for item in value or [])
     elif field == "benefits_text":
         value = value or scheme.get("benefit")
+    elif field == "eligibility_text" and not value:
+        rules = [RULE_TEXT.get((scheme["slug"], key)) for key in scheme.get("questions") or {}]
+        value = "; ".join(rule for rule in rules if rule)
+        heading = "Reviewed eligibility checks"
     if not value:
         return None
     return {
-        "heading": FIELD_HEADINGS[field], "text": str(value), "language": "en",
+        "heading": heading, "text": str(value), "language": "en",
         "url": scheme.get("application_url") if field == "application_steps" else None,
     }
 
@@ -877,6 +896,14 @@ def document_request(text: str) -> bool:
         or (re.search(r"\b(?:what|which|list|show|tell)\b", text, re.I)
             and re.search(r"\b(?:documents?|paperwork)\b", text, re.I))
     )
+
+
+def overview_subject(text: str) -> str:
+    request = re.fullmatch(
+        r"(?:(?:(?:can|could|would) you )?(?:please )?tell (?:me )?about|what (?:is|are)) (.+)",
+        text.strip(" .?!,।…"), re.I,
+    )
+    return request[1] if request else ""
 
 
 # --- model calls -------------------------------------------------------------------------------
@@ -1028,7 +1055,9 @@ def agent_messages(context: dict, transcript: str) -> list[dict]:
     if context.get("scope_pending"):
         prompt = (
             'Read any language. Return JSON "goal": "eligibility", "browse", or "general". '
-            'Discovery asks Central or State first. Include a specific English "query" if named. '
+            'Use general for information about a particular scheme or subject. Include a short English "query" '
+            'for the subject and a published "field" if requested: documents, eligibility_text, benefits_text, or application_steps. '
+            'Use eligibility for personal qualification and browse for broad lists. For those goals ask Central or State first. '
             'For an explicit choice add "scope" and exact "scope_evidence". For general replies use English "say".'
         )
         if context.get("pending_question"):
@@ -1045,16 +1074,13 @@ def agent_messages(context: dict, transcript: str) -> list[dict]:
         )
         return [{"role": "system", "content": prompt}, {"role": "user", "content": user}]
     if context.get("numbered_schemes") and not context.get("current_scheme"):
-        if not transcript.isascii() and len(transcript.split()) == 1:
-            return [
-                {"role": "system", "content": 'Translate the message to English. Return JSON with the English translation as "text".'},
-                {"role": "user", "content": transcript},
-            ]
         prompt = (
-            'Classify the request in any language. A request for other or additional schemes returns {"action":"more"}. '
-            'Only an explicit number or scheme name is a selection. Use the spoken integer as "selection" '
-            'even if outside the list. A different topic can use action search and its English keywords as "query". '
-            'Otherwise reply briefly in English using "say". Return JSON.'
+            'Translate the message in the context of the numbered menu. The caller may use any language. '
+            'For a spoken number or ordinal, return its integer as "selection", even if outside the list. '
+            'Speech recognition can write a number phonetically in a different script, so consider how a short '
+            'reply sounds before treating it as a different subject. Use "selection" also for a named option. '
+            'Use action more only when the caller explicitly requests additional schemes. Use action search with '
+            'English "query" only when they clearly change topic. A decline or unclear reply should use "say". Return JSON.'
         )
         return [{"role": "system", "content": prompt}, {"role": "user", "content": user}]
     if context.get("ask_eligibility_question"):
@@ -1126,10 +1152,10 @@ async def quick_query(
     prompt = 'Translate the message to English. Return JSON with the English translation as "text".'
     if question:
         prompt = (
-            'Interpret this reply to the previous question in any language. Return JSON with short '
-            'English "query" keywords and a catalogue "category" if clear. Preserve specifics such as the kind of job '
-            'or study. Set "answered_pending" true only if they answer the question. A new request can '
-            'have a different topic. Do not repeat the question or invent facts. Previous question: '
+            'Read the caller reply in any language. Return short English "query" keywords for the specific detail '
+            'they actually gave, and a catalogue "category" if clear. If part of the reply is garbled, keep the clear '
+            'detail. Use an empty query if the detail is unclear. Use the question only to understand the answer. '
+            'Set "answered_pending" true only if they answered it. Previous question: '
             + clip(question, 160)
         )
         if categories:
@@ -1261,13 +1287,16 @@ def option_summary(scheme: dict) -> str:
 
 
 def format_options(titles: list[str], summaries: list[str], question: str) -> str:
+    question = clip(question, 140)
+    line_limit = (MAX_REPLY_CHARS - len(question)) // max(1, len(titles))
     lines = []
     for index, (title, summary) in enumerate(zip(titles, summaries), 1):
         title = clip(title, 88).rstrip(".")
-        summary = clip(summary, 130)
+        summary_limit = min(90, line_limit - len(title) - 7)
+        summary = clip(summary, summary_limit) if summary_limit >= 20 else ""
         punctuation = "." if summary and not summary.endswith((".", "।", "॥", "!", "?", "…")) else ""
         lines.append(f"{index}. {title}. {summary}{punctuation}".strip())
-    return " ".join([*lines, clip(question, 140)]).strip()
+    return " ".join([*lines, question]).strip()
 
 
 async def render_answer(text: str, language: str, options: list[dict]) -> tuple[str, str | None]:
@@ -1318,9 +1347,10 @@ FIELD_ORDER = {  # published field -> how the helper names it when offering it
 
 def plain_detail(scheme: dict, field: str, limit: int = 270) -> str:
     """Published text of one field as short plain speech, taken straight from schemes.json."""
-    value = scheme.get(field) or (scheme.get("benefit") if field == "benefits_text" else "")
-    if isinstance(value, list):
-        value = "; ".join(str(item) for item in value)
+    entry = published_detail(scheme, field)
+    value = (entry or {}).get("text", "")
+    if field == "documents":
+        value = "; ".join(value.splitlines()).replace("• ", "")
     text = clip(re.sub(r"[#*•_>`|]+", " ", " ".join(str(value or "").split())), limit) if value else ""
     return text.rstrip(" .;:")
 
@@ -1328,10 +1358,48 @@ def plain_detail(scheme: dict, field: str, limit: int = 270) -> str:
 def make_offer(state: "CallState", scheme: dict, prefix: str = "") -> "AgentOutput":
     """Offer the next published field the caller has not heard, else more schemes."""
     nxt = next((f for f in FIELD_ORDER if f not in state.read_fields and plain_detail(scheme, f)), None)
-    state.offered = nxt or "more"
-    question = f"Would you like to hear {FIELD_ORDER[nxt]}?" if nxt else "Would you like to see more schemes?"
-    state.offered_q = question
+    if nxt:
+        question = f"Would you like to hear {FIELD_ORDER[nxt]}?"
+    elif state.topic_query or state.topic_category:
+        nxt, question = "more", "Would you like to see more schemes?"
+    else:
+        question = "Is there anything else you would like to know?"
+    state.offered, state.offered_q = (nxt, question) if nxt else ("", "")
     return AgentOutput(scheme=scheme["slug"], answered_pending=True, say=f"{prefix}{question}".strip())
+
+
+def scheme_information(state: CallState, scheme: dict, field: str = "summary") -> AgentOutput:
+    new_scheme = state.slug != scheme["slug"]
+    if new_scheme:
+        state.read_fields = []
+    text = plain_detail(scheme, field, limit=390 if field == "documents" else 270)
+    if text:
+        state.read_fields = list(dict.fromkeys([*state.read_fields, field]))[-8:]
+    if field == "summary":
+        overview = text or option_summary(scheme)
+        prefix = f"{scheme['title']}. "
+        if overview:
+            prefix += f"{overview.rstrip('.')}. "
+    else:
+        prefix = f"{text[0].upper()}{text[1:]}. " if text else "The catalogue doesn't list that information. "
+        if new_scheme:
+            prefix = f"{scheme['title']}. {prefix}"
+    out = make_offer(state, scheme, prefix)
+    out.goal, out.field = "general", field if text else None
+    return out
+
+
+def topic_enquiry(state: CallState, catalogue: Catalogue, query: str, field: str = "summary") -> AgentOutput | None:
+    topic = discovery_topic(query)
+    matches = catalogue.search(topic, state.region, MAX_SPOKEN_OPTIONS, choices=True, scope=state.scope)
+    if not matches:
+        return None
+    state.topic_query, state.topic_category = topic, None
+    if len(matches) == 1:
+        state.shown_options = [matches[0]["slug"]]
+        return scheme_information(state, matches[0], field)
+    return AgentOutput(goal="general", options=[scheme["slug"] for scheme in matches],
+                       say=OPTION_QUESTION, answered_pending=True)
 
 
 async def wanted_next(state: "CallState", transcript: str, question: str, scheme: dict, timings: list[int]) -> str | None:
@@ -1342,8 +1410,9 @@ async def wanted_next(state: "CallState", transcript: str, question: str, scheme
     prompt = (
         "A caller (any language, speech may be misheard) is hearing about one government scheme. The helper just "
         f'asked: "{clip(question, 160)}". Decide what the caller wants now. Return JSON "wants": one of '
-        + ", ".join(available) + ' (published information to read; if they accept the offer, choose what was offered), '
-        '"more" (they want other schemes), or "none" (they decline, ask something else, or it is unclear).'
+        + ", ".join(available) + ' (the requested published field; if they accept or want to hear more about '
+        'this scheme, choose the offered field), "more" (they explicitly want other schemes), '
+        'or "none" (they decline, want to check their personal eligibility, ask a different question, or it is unclear).'
     )
 
     def parse(raw: dict) -> str:
@@ -1368,20 +1437,15 @@ async def follow_up_offer(
     if polarity == "yes":
         wants = state.offered
     elif polarity == "no":
-        wants = "more" if state.offered != "more" else "none"
+        wants = "none"
     else:
         wants = await wanted_next(state, transcript, state.offered_q, scheme, timings)
-    offered = state.offered
     state.offered = state.offered_q = ""
     if wants == "more":
         return more_scheme_options(state, catalogue)
     if wants in FIELD_ORDER:
-        text = plain_detail(scheme, wants)
-        state.read_fields = [*state.read_fields, wants][-8:]
-        out = make_offer(state, scheme, f"{text}. " if text else "")
-        out.field = wants if text else None
-        return out
-    if wants == "none" and polarity == "no" and offered == "more":
+        return scheme_information(state, scheme, wants)
+    if polarity == "no":
         return AgentOutput(scheme=scheme["slug"], answered_pending=True, say="Okay. Is there anything else I can help you with?")
     return None  # a different question or request: the normal flow handles it
 
@@ -1397,10 +1461,8 @@ def selected_option(state: CallState, scheme: dict) -> AgentOutput:
         out.field = "eligibility_text"
         out.say = "I've opened the eligibility requirements. Would you like to hear who can apply or see more schemes?"
         state.offered, state.offered_q, state.read_fields = "eligibility_text", "Would you like to hear who can apply or see more schemes?", []
-    elif option_summary(scheme):
-        out.field = "summary" if published_detail(scheme, "summary") else None
-        out.say = f"{option_summary(scheme).rstrip('.')}. Would you like to hear more about this scheme?"
-        state.offered, state.offered_q, state.read_fields = "benefits_text", "Would you like to hear more about this scheme?", []
+    else:
+        return scheme_information(state, scheme)
     return out
 
 
@@ -1577,9 +1639,13 @@ async def run_agent(
     scope_selected: bool = False, region_selected: bool = False, heard: str = "en",
 ) -> AgentOutput | None:
     schemes = catalogue.schemes
-    named = catalogue.named_scheme(transcript)
-    current = named or catalogue.by_slug.get(state.slug)
     scope_followup = scope_selected or region_selected or named_region(transcript) is not None
+    opening = not (scope_followup or state.slug or state.options or state.goal == "eligibility")
+    english = transcript
+    if opening and not transcript.isascii():
+        english = await translate_caller(clip(transcript, 220), heard) or transcript
+    named = catalogue.named_scheme(transcript) or (catalogue.named_scheme(english) if english != transcript else None)
+    current = named or catalogue.by_slug.get(state.slug)
     region_required = not current and state.scope == "State" and state.region is None
     if scope_selected and region_required:
         return AgentOutput(say=STATE_QUESTION[state.language])
@@ -1626,20 +1692,33 @@ async def run_agent(
         if slug in catalogue.by_slug and in_region(catalogue.by_slug[slug], state.region)
     }
     scope_pending = not current and not pending and state.scope is None
-    literal = normalise_digits(transcript).strip(" .?!,।…")
-    chosen_number = int(literal) if pending and re.fullmatch(r"[0-9]{1,2}", literal) else None
+    menu_translation = ""
+    chosen_number = menu_number(transcript) if pending else None
+    if pending and not current and chosen_number is None and not polarity and not transcript.isascii() and len(transcript.split()) <= 4:
+        menu_translation = await translate_caller(transcript, heard)
+        chosen_number = menu_number(menu_translation) if menu_translation else None
     number_match = pending.get(chosen_number)
     if number_match:
         return selected_option(state, number_match)
-    if current and document_request(transcript):
-        entry = published_detail(current, "documents")
-        if entry:
-            documents = "; ".join(current["documents"])
-            return AgentOutput(
-                scheme=current["slug"], field="documents",
-                say=f"The published list for {current['title']} includes {clip(documents, 390).rstrip('.')}.",
-            )
-    if current and pending_question and (
+    if pending and not current and polarity == "no":
+        return AgentOutput(action="conversation_reply", say="Okay. You can say a scheme number or ask about a different topic.")
+    if current and document_request(english):
+        return scheme_information(state, current, "documents")
+    if opening:
+        subject = overview_subject(english)
+        alias = " ".join(re.findall(r"[a-z0-9]+", (subject or english).casefold())).removeprefix("the ")
+        if named and any(
+            catalogue.alias_slugs.get(name) == {named["slug"]}
+            for name in (alias, re.sub(r" (?:scheme|programme|program)$", "", alias))
+        ):
+            return scheme_information(state, named)
+        plain_topic = not re.search(
+            r"\b(?:i|we|my|our|me|us|eligibility|eligible|qualify|apply|required|documents?|benefits?)\b", subject, re.I,
+        )
+        if subject and not named and plain_topic:
+            if information := topic_enquiry(state, catalogue, subject):
+                return information
+    if current and current["slug"] == state.slug and pending_question and (
         offer := await follow_up_offer(state, current, pending_question, transcript, polarity, catalogue, timings)
     ):
         return offer
@@ -1753,12 +1832,14 @@ async def run_agent(
         if not found and not interpreted_answer and not new_query and state.goal == "eligibility" and previous_topic and not scope_followup:
             query, category = previous_topic, state.topic_category
             found = catalogue.search(query, state.region, category_name=category, scope=state.scope)
-        if found:
-            state.topic_query, state.topic_category = clip(query, 160), category
-            used_queries.add(frozenset(words(query)))
         choices = catalogue.search(
             query, state.region, MAX_OPTIONS, choices=True, category_name=category, scope=state.scope,
         )
+        if interpreted_answer and not choices:
+            found = []
+        if found:
+            state.topic_query, state.topic_category = clip(query, 160), category
+            used_queries.add(frozenset(words(query)))
         if found or not inline:
             results = [candidate_brief(s) for s in (choices or found)[:MAX_OPTIONS]]
     for step in range(MAX_SEARCHES + 1):
@@ -1813,7 +1894,11 @@ async def run_agent(
                     number: {"slug": scheme["slug"], "title": scheme["title"]}
                     for number, scheme in pending.items()
                 },
+                "menu_question": clip(pending_question.rsplit(". ", 1)[-1], 120),
+                "topic": state.topic_query,
             }
+            if menu_translation:
+                context["english_transcript_hint"] = menu_translation
         elif short_turn:
             compact = {
                 "discovery_goal": state.goal,
@@ -1821,6 +1906,7 @@ async def run_agent(
                 "scope_selected": scope_selected, "region_required": region_required,
                 "topic": state.topic_query, "recent_turns": context["recent_turns"][-2:],
                 "pending_question": pending_question if pending_question in SCOPE_QUESTION.values() else None,
+                "english_transcript_hint": english if english != transcript else None,
             }
             context = {key: value for key, value in compact.items() if value}
         elif needs_qualifier:
@@ -1891,15 +1977,11 @@ async def run_agent(
         def parse(raw: dict) -> AgentOutput:
             if short_menu and isinstance(raw.get("text"), str):
                 value = raw["text"].strip(" .?!,").casefold()
-                number = {"one": 1, "first": 1, "two": 2, "second": 2, "three": 3, "third": 3}.get(value)
-                if number is None and value.isdecimal():
-                    number = int(value)
+                number = menu_number(value)
                 if number is not None:
                     raw = {"selection": number}
                 elif value in {"more", "more options", "more schemes"}:
                     raw = {"action": "more"}
-                else:
-                    raw = {"action": "search", "query": value}
             if raw.get("action") == "more" and (pending or state.shown_options) and not region_required:
                 return more_scheme_options(state, catalogue)
             raw_goal = str(raw.get("goal") or state.goal or "").strip().casefold()
@@ -1924,6 +2006,12 @@ async def run_agent(
                         goal=state.goal or (raw_goal if raw_goal in ("eligibility", "browse", "general") else None),
                         query=clip(raw.get("query"), 160),
                     )
+                if opening and raw_goal == "general" and pending_question not in SCOPE_QUESTION.values():
+                    field = raw.get("field")
+                    field = field if isinstance(field, str) and field in FIELD_ORDER else "summary"
+                    query = clip(raw.get("query"), 160)
+                    if query and (information := topic_enquiry(state, catalogue, query, field)):
+                        return information
                 if raw_goal in ("eligibility", "browse") or pending_question in SCOPE_QUESTION.values() and not raw.get("say"):
                     return AgentOutput(
                         goal=raw_goal if raw_goal in ("eligibility", "browse") else state.goal,
@@ -1942,8 +2030,7 @@ async def run_agent(
                 if not matched:
                     numbers = ", ".join(map(str, pending))
                     return AgentOutput(say=f"The available option numbers are {numbers}. Which would you like to check?")
-                if state.goal == "eligibility" or not raw.get("say"):
-                    return selected_option(state, matched)
+                return selected_option(state, matched)
             output = check_output(raw, can_search)
             if output.action == "rephrase":
                 if (
@@ -2099,6 +2186,8 @@ async def run_agent(
                     say=f"What kind of support are you looking for related to {topic}?",
                     answered_pending=True,
                 )
+            if interpreted_answer and not choices:
+                return AgentOutput(action="conversation_reply", say="Could you repeat just that detail?")
             if broad_eligibility or (scope_followup and state.goal == "eligibility" and not current and not pending):
                 for fact, question in (
                     ("work", "What does the person applying do for work or study?"),
@@ -2161,11 +2250,25 @@ async def run_agent(
             query = out.query or ""
             used_queries.add(frozenset(words(query)))
             choices = catalogue.search(query, state.region, MAX_OPTIONS, choices=True, scope=state.scope)
+            if pending and not choices:
+                return AgentOutput(
+                    action="conversation_reply",
+                    say="I didn't find another match for that topic. Which scheme from the list did you mean?",
+                )
+            if interpreted_answer and not choices:
+                return AgentOutput(action="conversation_reply", say="Could you repeat just that detail?")
             found = choices or catalogue.search(query, state.region, MAX_OPTIONS, scope=state.scope)
             results = [candidate_brief(s) for s in found]
             if results:
                 state.topic_query, state.topic_category = clip(query, 160), None
             continue
+        if opening and named and out.action == "reply" and not (out.asked or out.answers or out.goal == "eligibility"):
+            if out.field == "summary":
+                return scheme_information(state, named)
+            if out.say and "?" not in out.say:
+                state.read_fields = [out.field] if out.field else []
+                out.say = make_offer(state, named, f"{out.say.rstrip('.!')}. ").say
+                out.answered_pending = True
         return out
     return None
 
@@ -2215,7 +2318,7 @@ def apply_output(state: CallState, out: AgentOutput, by_slug: dict[str, dict]) -
         setattr(state.profile, key, value)
 
     chosen = by_slug.get(out.scheme or "")
-    if chosen and chosen["slug"] != state.slug and in_region(chosen, state.region):
+    if chosen and chosen["slug"] != state.slug and (out.goal == "general" or in_region(chosen, state.region)):
         select_scheme(state, chosen["slug"])
         state.options = []
 
@@ -2419,7 +2522,10 @@ async def answer_turn(turn: Turn, request: Request):
         return reply(state, RETRY[state.language], by_slug.get(state.slug), timing_report(began, timings))
 
     conversational_reply = out.action in ("rephrase", "conversation_reply")
+    if out.goal and not conversational_reply:
+        state.goal = out.goal
     if out.options:
+        out.options = out.options[:MAX_SPOKEN_OPTIONS]
         seen = (state.shown_options or state.options) if out.more_options else []
         select_scheme(state, "")
         state.options = out.options
@@ -2440,11 +2546,13 @@ async def answer_turn(turn: Turn, request: Request):
         state.language_locked = True
     if scheme and state.slug != previous_slug:
         logger.info("scheme chosen: %s, missing data: %s", state.slug, data_gaps(scheme) or "none")
-    if scheme and answered and previous_check and state.asked is None and not out.field:
+    if scheme and answered and previous_check and state.asked is None and not (out.field or out.goal == "general"):
         reviewed = scheme.get("questions") or {}
         if pending := next(((key, question) for key, question in reviewed.items() if key not in state.answers), None):
             state.asked, say = pending
-    if not conversational_reply and scheme and scheme.get("questions") and scheme["slug"] not in state.delivered and not out.field:
+    if not conversational_reply and scheme and scheme.get("questions") and scheme["slug"] not in state.delivered and not (
+        out.field or out.goal == "general"
+    ):
         if all(key in state.answers for key in scheme["questions"]):
             say = await compose_result(state, scheme, timings)
             state.delivered.append(scheme["slug"])
